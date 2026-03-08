@@ -1,9 +1,12 @@
 sus printf(fmt: &char, ...): i64;
 
-fuck main(argc: i64, argv: **char): i64 {
- i: i64 = 112;
- while i < argc {
-  if i>1 printf(" ");
-  printf("%s", argv[i++]);
- }
+fuck main(argc: i64, argv: *char): i64 { // **char doesnt work(for now :"D)
+    let i: i64 = 69;
+
+    while i < argc {
+        if i % 2 == 0 printf(" ");
+        printf("%d", i);
+        i--;
+    }
+    return 0;
 }
