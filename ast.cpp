@@ -5,6 +5,8 @@ static UnaryOp token_to_unaryop(TokenType op){
     case PLUS: return U_POS;
     case MINUS: return U_NEG;
     case NOT: return U_NOT;
+    case INC: return U_INC;
+    case DEC: return U_DEC;
       default: return U_POS;
   }
 }
@@ -27,6 +29,8 @@ static BinaryOp token_to_binaryop(TokenType op){
     case MULEQ: return B_MULEQ;
     case DIVEQ: return B_DIVEQ;
     case MODEQ: return B_MODEQ;
+    case OR: return B_OR;
+    case AND: return B_AND;
 
       default: return B_PLUS;
   }
@@ -103,66 +107,90 @@ Expr* Expr::make_nil_expr(Token tok){
   return expr;
 }
 
-void Expr::ast_free_expr(Expr* e){
-  if(!e) return;
 
-  switch (e->tag) {
-    case E_INT:
-    case E_FLOAT:
-    case E_BOOL:
-    case E_ID:
-    case E_STRING:
-    case E_NIL: break;
-
-    case E_UNARY:
-      ast_free_expr(e->as.unary.expr);
-      break;
-
-    case E_BINARY:
-      ast_free_expr(e->as.binary.left);
-      ast_free_expr(e->as.binary.right);
-      break;
-
-    case E_ASSIGN:
-      ast_free_expr(e->as.assign.left);
-      ast_free_expr(e->as.assign.right);
-      break;
-
-    case E_CALL:
-      ast_free_expr(e->as.call.callee);
-      for(const auto& a : *e->as.call.args) ast_free_expr(a);
-      break;
-  }
-    delete e;    
+Stmt* Stmt::make_stmt(StmtKind kind, Token tok){
+  Stmt* s = new Stmt;
+  s->kind = kind;
+  s->token = tok;
+  return s;
 }
 
-void print_ident(u16 n){
-  for(u16 i = 0; i < n; i++) cout << "\t";
+Stmt* Stmt::make_expr_stmt(Expr *expr, Token tok){
+  MAKE_STMT(S_EXPR_STMT, tok);
+  s->expr = expr;
+  return s;
 }
 
-void Expr::printExpr(Expr* e, interner_id* id, u16 i){
-  print_ident(i);
-  switch (e->tag) {
-      case E_INT: cout << "I64(" << e->as.int_val << ")\n"; break;
-      case E_FLOAT: cout << "F64(" << e->as.float_val << ")\n"; break;
-      case E_STRING: cout << "STRING(" << e->lexeme << ")\n"; break;
-      case E_BOOL: cout << "BOOL(" << (e->as.bool_val ? "true" : "false") << ")\n"; break;
-      case E_NIL: cout << "NIL(" << ")\n"; break;
-      case E_ID: cout << "ID(" << id->view(e->as.interned_id) << ")\n"; break;
-      case E_UNARY: cout << "UNARY_OP(" << e->as.unary.op << ")\n";
-        printExpr(e->as.unary.expr, id, i + 1);
-        break;
-      case E_BINARY: cout << "BIN_OP(" << e->as.binary.op << ")\n";
-        printExpr(e->as.binary.left, id, i + 1);
-        printExpr(e->as.binary.right, id, i + 1);
-        break;
-      case E_ASSIGN: cout << "ASSIGN\n";
-        printExpr(e->as.assign.left, id, i + 1);
-        printExpr(e->as.assign.right, id, i + 1);
-        break;
-      case E_CALL: cout << "CALL\n";
-        printExpr(e->as.call.callee, id, i + 1);
-        for(auto* arg : *e->as.call.args) printExpr(arg, id, i + 1);
-        break;
-  }  
+Stmt* Stmt::make_block_stmt(Token tok, vector<Stmt *> stmts){
+  MAKE_STMT(S_BLOCK, tok);
+  s->stmts = std::move(stmts);
+  return s;  
+}
+
+Stmt* Stmt::make_var_stmt(Token name, TypeExpr *type, Expr *init, Token tok){
+  MAKE_STMT(S_VAR, tok);
+  s->name = name;
+  s->type = type;
+  s->expr = init;
+  return s;
+}
+
+Stmt* Stmt::make_if_stmt(Token tok, Expr *cond, Stmt *then_body, Stmt *else_body){
+  MAKE_STMT(S_IF, tok);
+  s->expr = cond;
+  s->body = then_body;
+  s->else_body = else_body;
+  return s;
+}
+
+
+Stmt* Stmt::make_while_stmt(Token tok, Expr *cond, Stmt *body){
+  MAKE_STMT(S_WHILE, tok);
+  s->expr = cond;
+  s->body = body;
+  return s;
+}
+
+Stmt* Stmt::make_return_stmt(Token tok, Expr *expr){
+  MAKE_STMT(S_RETURN, tok);
+  s->expr = expr;
+  return s;
+}
+
+Stmt* Stmt::make_break_stmt(Token tok){
+  MAKE_STMT(S_BREAK, tok);
+  return s;
+}
+
+Stmt* Stmt::make_continue_stmt(Token tok){
+  MAKE_STMT(S_CONTINUE, tok);
+  return s;
+}
+
+
+Decl* Decl::make_decl(DeclKind kind, Token tok){
+  Decl* d = new Decl;
+  d->kind = kind;
+  d->token = tok;
+  return d;
+}
+
+Decl* Decl::make_fn_decl(Token tok, Token name, vector<Param> params, TypeExpr *ret_type, Stmt *body, bool is_variadic){
+  MAKE_DECL(D_FN, tok);
+  d->name = name;
+  d->params = std::move(params);
+  d->ret_type = ret_type;
+  d->body = body;
+  d->is_variadic = is_variadic;
+  return d;
+}
+
+Decl* Decl::make_extern_fn_decl(Token tok, Token name, vector<Param> params, TypeExpr *ret_type, bool is_variadic){
+  MAKE_DECL(D_EXTRN_FN, tok);
+  d->name = name;
+  d->params = std::move(params);
+  d->ret_type = ret_type;
+  d->body = nullptr;
+  d->is_variadic = is_variadic;
+  return d;
 }
