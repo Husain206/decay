@@ -18,28 +18,31 @@ int main(int argc, char* argv[]){
 
   Parser parse(tokens, src);
 
-  Expr* expr = parse.parseExpr();
-  expr->printExpr(expr, &id);
-  expr->ast_free_expr(expr);
+  auto program = parse.parseProgram();
 
-
+  for(auto p : program){
+    print_decl(p, &id);
+  }
   
+  for(auto* p : program){
+    free_decl(p);
+  }
   
-  for (const auto& t : tokens) {
-    cout << "file.dcy:" << t.line << ":" << t.col
-         << ", lexeme: \"" << t.lexeme << "\""
-         << ", token: " << token_name(t.type);
+  // for (const auto& t : tokens) {
+  //   cout << "file.dcy:" << t.line << ":" << t.col
+  //        << ", lexeme: \"" << t.lexeme << "\""
+  //        << ", token: " << token_name(t.type);
 
-    if (t.type == INT_LIT) {
-      cout << ", value: " << t.as.val;
-    } else if (t.type == FLOAT_LIT) {
-      cout << ", value: " << t.as.fval;
-    } else if (t.type == ID) {
-      cout << ", interned: " << id.view(t.as.interned_id);
-    }
+  //   if (t.type == INT_LIT) {
+  //     cout << ", value: " << t.as.val;
+  //   } else if (t.type == FLOAT_LIT) {
+  //     cout << ", value: " << t.as.fval;
+  //   } else if (t.type == ID) {
+  //     cout << ", interned: " << id.view(t.as.interned_id);
+  //   }
 
-    cout << '\n';
-  }  
+  //   cout << '\n';
+  // }  
 
   return 0;
 }
