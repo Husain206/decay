@@ -113,13 +113,13 @@ struct interner_id {
 enum TokenType {
   SUS,
   FUCK,
+  LET,
   RETURN,
   I64,
   F64,
   CHAR,
   IF,
   WHILE,
-  PRINTF,
   TRUE,
   FALSE,
   STRING,
@@ -127,6 +127,7 @@ enum TokenType {
   LOOP,
   CONTINUE,
   BREAK,
+  ELSE,
     
   ID,
   STRING_LIT,
@@ -185,13 +186,14 @@ static const char* token_name(TokenType t) {
   switch (t) {
     case SUS: return "SUS";
     case FUCK: return "FUCK";
+    case LET: return "LET";
     case RETURN: return "RETURN";
     case I64: return "I64";
     case F64: return "F64";
     case CHAR: return "CHAR";
     case IF: return "IF";
+    case ELSE: return "ELSE";
     case WHILE: return "WHILE";
-    case PRINTF: return "PRINTF";
     case TRUE: return "TRUE";
     case FALSE: return "FALSE";
     case STRING: return "STRING";
@@ -330,12 +332,16 @@ enum BinaryOp {
   B_MULEQ,
   B_DIVEQ,
   B_MODEQ,
+  B_OR,
+  B_AND,
 };
 
 enum UnaryOp {
   U_NEG,
   U_NOT,
   U_POS,
+  U_INC,
+  U_DEC,
 };
 
 struct Expr {
@@ -383,9 +389,6 @@ struct Expr {
   static Expr* make_assign_expr(Expr* left, Token op, Expr* rhs);
   static Expr* make_call_expr(Expr* callee, Token tok, vector<Expr*>* args);
   static Expr* make_nil_expr(Token tok);
-  void ast_free_expr(Expr* e);
-  void printExpr(Expr* e, interner_id* id, u16 i = 0);
-
 };
 
 enum TypeKind {
@@ -407,8 +410,12 @@ struct TypeExpr {
   u32 interner_id = 0; // for custom types
 };
 
+
+#define MAKE_STMT(stmtkind, token) Stmt* s = make_stmt(stmtkind, token)
+
+
 enum StmtKind {
-  EXPR_STMT,
+  S_EXPR_STMT,
   S_VAR,
   S_BLOCK,
   S_IF,
@@ -422,11 +429,54 @@ enum StmtKind {
 struct Stmt {
   StmtKind kind;
   Token token;
+
+  Token name; // for var decl
+  TypeExpr* type{nullptr};
+  
   Expr* expr{nullptr};
   Expr* expr2{nullptr};
+  
   Stmt* body{nullptr};
   Stmt* else_body{nullptr};
   vector<Stmt*> stmts{};
+
+  static Stmt* make_stmt(StmtKind kind, Token tok);
+  static Stmt* make_expr_stmt(Expr* expr, Token tok);
+  static Stmt* make_block_stmt(Token tok, vector<Stmt*> stmts);
+  static Stmt* make_var_stmt(Token name, TypeExpr* type, Expr* init, Token tok);
+  static Stmt* make_if_stmt(Token tok, Expr* cond, Stmt* then_body, Stmt* else_body);
+  static Stmt* make_while_stmt(Token tok, Expr* cond, Stmt* body);
+  static Stmt* make_return_stmt(Token tok, Expr* expr);
+  static Stmt* make_break_stmt(Token tok);
+  static Stmt* make_continue_stmt(Token tok);
+};
+
+
+#define MAKE_DECL(declkind, token) Decl* d = make_decl(declkind, token) 
+
+
+enum DeclKind {
+  D_EXTRN_FN,
+  D_FN,
+};
+
+struct Param {
+  Token name;
+  TypeExpr* type;
+};
+
+struct Decl {
+  DeclKind kind;
+  Token token;
+  Token name;
+  vector<Param> params{};
+  TypeExpr* ret_type{nullptr};
+  bool is_variadic{false};
+  Stmt* body{nullptr};
+
+  static Decl* make_decl(DeclKind kind, Token tok);
+  static Decl* make_extern_fn_decl(Token tok, Token name, vector<Param> params, TypeExpr* ret_type, bool is_variadic);
+  static Decl* make_fn_decl(Token tok, Token name, vector<Param> params, TypeExpr* ret_type, Stmt* body, bool is_variadic);
 };
 
 //
@@ -449,6 +499,8 @@ enum prec {
   Postfix,
 };
 
+#define CONSUME(tokentype, msg)  if(!match(tokentype)) error(msg);
+
 struct Parser {
   const string& src;
   usize cur;
@@ -456,6 +508,29 @@ struct Parser {
 
   Parser(vector<Token> tokens, const string& src) : tokens(tokens), src(src), cur(0) {}
 
+  vector<Decl*> parseProgram();
+  
+  //
+  // recursive decent parser
+  // 
+
+  Decl* parseDecl();
+  Decl* parseExternalFnDecl();
+  Decl* parseFnDecl();
+  vector<Param> parseParamsList(bool* is_variadic);
+  
+  TypeExpr* make_type(TypeKind t, Token tok);
+  TypeExpr* parseType();
+
+  Stmt* parseStmt();
+  Stmt* parseExprStmt();
+  Stmt* parseVarDecl();
+  Stmt* parseBlock();
+  Stmt* parseIF();
+  Stmt* parseWhile();
+  Stmt* parseReturn();
+  Stmt* parseBreak();
+  Stmt* parseContinue();
   
   //
   // pratt parser
@@ -478,3 +553,272 @@ struct Parser {
   inline bool check(TokenType type);
   void error(const string& error_msg);
 };
+
+
+
+
+//
+// AST pretty printing
+// 
+
+static void print_indent(u16 n){
+  for(u16 i = 0; i < n; i++) cout << "   ";
+}
+
+static void printExpr(Expr* e, interner_id* id, u16 i){
+  print_indent(i);
+  switch (e->tag) {
+      case E_INT: cout << "I64(" << e->as.int_val << ")\n"; break;
+      case E_FLOAT: cout << "F64(" << e->as.float_val << ")\n"; break;
+      case E_STRING: cout << "STRING(" << e->lexeme << ")\n"; break;
+      case E_BOOL: cout << "BOOL(" << (e->as.bool_val ? "true" : "false") << ")\n"; break;
+      case E_NIL: cout << "NIL(" << ")\n"; break;
+      case E_ID: cout << "ID(" << id->view(e->as.interned_id) << ")\n"; break;
+      case E_UNARY: cout << "UNARY_OP(" << e->as.unary.op << ")\n";
+        printExpr(e->as.unary.expr, id, i + 1);
+        break;
+      case E_BINARY: cout << "BIN_OP(" << e->as.binary.op << ")\n";
+        printExpr(e->as.binary.left, id, i + 1);
+        printExpr(e->as.binary.right, id, i + 1);
+        break;
+      case E_ASSIGN: cout << "ASSIGN\n";
+        printExpr(e->as.assign.left, id, i + 1);
+        printExpr(e->as.assign.right, id, i + 1);
+        break;
+      case E_CALL: cout << "CALL\n";
+        printExpr(e->as.call.callee, id, i + 1);
+        for(auto* arg : *e->as.call.args) printExpr(arg, id, i + 1);
+        break;
+  }  
+}
+
+static void print_type(TypeExpr* t, interner_id* id){
+  if(!t){
+    cout << "<null-type>";
+    return;
+  }
+
+  switch(t->type){
+    case T_I64: cout << "i64"; break;
+    case T_F64: cout << "f64"; break;
+    case T_STRING: cout << "string"; break;
+    case T_CHAR: cout << "char"; break;
+    case T_BOOL: cout << "bool"; break;
+    case T_NIL: cout << "nil"; break;
+    case T_POINTER:
+      cout << "*";
+      print_type(t->base, id);
+      break;
+    case T_ARRAY:
+      cout << "[]";
+      print_type(t->base, id);
+      break;
+    case T_CUSTOM:
+      cout << id->view(t->interner_id);
+      break;
+  }
+}
+
+static void print_stmt(Stmt* s, interner_id* id, u16 depth = 0){
+  print_indent(depth);
+
+  switch(s->kind){
+    case S_EXPR_STMT:
+      cout << "EXPR_STMT\n";
+      printExpr(s->expr, id, depth + 1);
+      break;
+
+    case S_VAR:
+      cout << "VAR_DECL(" << id->view(s->name.as.interned_id) << ": ";
+      print_type(s->type, id);
+      cout << ")\n";
+      if(s->expr) printExpr(s->expr, id, depth + 1);
+      break;
+
+    case S_BLOCK:
+      cout << "BLOCK\n";
+      for(auto* st : s->stmts) print_stmt(st, id, depth + 1);
+      break;
+
+    case S_IF:
+      cout << "IF\n";
+      print_indent(depth + 1); cout << "COND\n";
+      printExpr(s->expr, id, depth + 2);
+      print_indent(depth + 1); cout << "THEN\n";
+      print_stmt(s->body, id, depth + 2);
+      if(s->else_body){
+        print_indent(depth + 1); cout << "ELSE\n";
+        print_stmt(s->else_body, id, depth + 2);
+      }
+      break;
+
+    case S_WHILE:
+      cout << "WHILE\n";
+      print_indent(depth + 1); cout << "COND\n";
+      printExpr(s->expr, id, depth + 2);
+      print_indent(depth + 1); cout << "BODY\n";
+      print_stmt(s->body, id, depth + 2);
+      break;
+
+    case S_RETURN:
+      cout << "RETURN\n";
+      if(s->expr) printExpr(s->expr, id, depth + 1);
+      break;
+
+    case S_BREAK:
+      cout << "BREAK\n";
+      break;
+
+    case S_CONTINUE:
+      cout << "CONTINUE\n";
+      break;
+
+    case S_LOOP:
+      cout << "LOOP\n";
+      break;
+  }
+}
+
+static void print_decl(Decl* d, interner_id* id, u16 depth = 0){
+  print_indent(depth);
+
+  switch(d->kind){
+    case D_EXTRN_FN:
+      cout << "EXTERN_FN(" << id->view(d->name.as.interned_id) << ")\n";
+      print_indent(depth + 1); cout << "PARAMS\n";
+      for(auto& p : d->params){
+        print_indent(depth + 2);
+        cout << id->view(p.name.as.interned_id) << ": ";
+        print_type(p.type, id);
+        cout << "\n";
+      }
+      if(d->is_variadic){
+        print_indent(depth + 2);
+        cout << "...\n";
+      }
+      print_indent(depth + 1); cout << "RET ";
+      print_type(d->ret_type, id);
+      cout << "\n";
+      break;
+
+    case D_FN:
+      cout << "FN(" << id->view(d->name.as.interned_id) << ")\n";
+      print_indent(depth + 1); cout << "PARAMS\n";
+      for(auto& p : d->params){
+        print_indent(depth + 2);
+        cout << id->view(p.name.as.interned_id) << ": ";
+        print_type(p.type, id);
+        cout << "\n";
+      }
+      if(d->is_variadic){
+        print_indent(depth + 2);
+        cout << "...\n";
+      }
+      print_indent(depth + 1); cout << "RET ";
+      print_type(d->ret_type, id);
+      cout << "\n";
+      print_indent(depth + 1); cout << "BODY\n";
+      print_stmt(d->body, id, depth + 2);
+      break;
+  }
+}
+
+
+//
+//  freing memory of ast
+//
+
+static void ast_free_expr(Expr* e){
+  if(!e) return;
+
+  switch (e->tag) {
+    case E_INT:
+    case E_FLOAT:
+    case E_BOOL:
+    case E_ID:
+    case E_STRING:
+    case E_NIL: break;
+
+    case E_UNARY:
+      ast_free_expr(e->as.unary.expr);
+      break;
+
+    case E_BINARY:
+      ast_free_expr(e->as.binary.left);
+      ast_free_expr(e->as.binary.right);
+      break;
+
+    case E_ASSIGN:
+      ast_free_expr(e->as.assign.left);
+      ast_free_expr(e->as.assign.right);
+      break;
+
+    case E_CALL:
+      ast_free_expr(e->as.call.callee);
+      for(const auto& a : *e->as.call.args) ast_free_expr(a);
+      delete e->as.call.args;
+      break;
+  }
+    delete e;    
+}
+
+static void free_type(TypeExpr* t){
+  if(!t) return;
+  free_type(t->base);
+  delete t;
+}
+
+static void free_stmt(Stmt* s){
+  if(!s) return;
+
+  free_type(s->type);
+
+  switch(s->kind){
+    case S_EXPR_STMT:
+      if(s->expr) ast_free_expr(s->expr);
+      break;
+
+    case S_VAR:
+      if(s->expr) ast_free_expr(s->expr);
+      break;
+
+    case S_BLOCK:
+      for(auto* st : s->stmts) free_stmt(st);
+      break;
+
+    case S_IF:
+      if(s->expr) ast_free_expr(s->expr);
+      free_stmt(s->body);
+      free_stmt(s->else_body);
+      break;
+
+    case S_WHILE:
+      if(s->expr) ast_free_expr(s->expr);
+      free_stmt(s->body);
+      break;
+
+    case S_RETURN:
+      if(s->expr) ast_free_expr(s->expr);
+      break;
+
+    case S_BREAK:
+    case S_CONTINUE:
+    case S_LOOP:
+      break;
+  }
+
+  delete s;
+}
+
+static void free_decl(Decl* d){
+  if(!d) return;
+
+  for(auto& p : d->params){
+    free_type(p.type);
+  }
+
+  free_type(d->ret_type);
+  free_stmt(d->body);
+
+  delete d;
+}
