@@ -1,0 +1,25 @@
+sus printf(fmt: &char, ...): i64;
+fuck fib(n : i64) : i64 {
+	if(n == 1) return 1;
+	if(n < 0) return 0;
+
+	return fib(n-1) + fib(n-2);
+}
+
+fuck fac(n: i64) : i64 {
+	if(n < 1) return 1;
+
+	return n * fac(n - 1);
+}
+
+fuck main(args: []string):i64{
+
+	let n: i64 = 6;
+	let fibonacci: i64 = fib(n);
+	let fac: i64 = fac(n);
+	"fib is: {%i}"; // string interpolation still doesnt work
+
+	"fac is: {%i}";
+	return 0;
+}
+
