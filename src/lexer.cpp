@@ -1,11 +1,9 @@
-#include "decay.h"
+#include "headers/lexer.h"
 #include <cctype>
-#include <cstdio>
-#include <string>
-#include <vector>
+using namespace std;
 
 void Lexer::error(const string& msg){
-  string start = "file.dcy:" + to_string(line) +  ":" + to_string(col) + ":LEXER_ERROR: ";
+  string start = "./" + filename + ":" + to_string(line) +  ":" + to_string(col) + ":LEXER_ERROR: ";
   cerr << "\033[32m" << start << "\033[0m";
   cerr << "\033[31m" << msg << "\033[0m" << endl;
 
@@ -65,7 +63,6 @@ void Lexer::skipWhiteSpace(){
 }
 
 Token Lexer::number(){
-  if(isAtEnd()) return {EoF, "", line, col, lineStart};
   string num;
   Token n;
   n.col = col;
@@ -87,10 +84,9 @@ Token Lexer::number(){
  n.as.fval = stod(num);
  n.type = FLOAT_LIT;
   } else {
-    n.as.val = stol(num);
+    n.as.val = stoll(num);
     n.type = INT_LIT;
   }
-  n.lexeme = "";
   return n;
 }
 
@@ -127,19 +123,28 @@ Token Lexer::str(){
     next();
   }
 
-  return {STRING_LIT, str, l, c, lstrt};  
+  u32 interned_str = intern_string->intern(str);
+  Token t;
+  t.type = STRING_LIT;
+  t.line = l;
+  t.col = c;
+  t.lineStart = lstrt;
+  t.as.interned_str = interned_str;
+  return t;
 }
 
-Token Lexer::keyword(string id, u32 line, u32 col){
+Token Lexer::keyword(string id, u32 line, u32 col, u32 lineStart){
 static const unordered_map<string, TokenType> keywords {
    {"i64", I64},
    {"f64", F64},
    {"sus", SUS},
    {"fuck", FUCK},
+   {"suck", SUCK},
    {"let", LET},
    {"return", RETURN},
    {"char", CHAR},
    {"string", STRING},
+   {"bool", BOOL},
    {"if", IF},
    {"else", ELSE},
    {"while", WHILE},
@@ -153,7 +158,7 @@ static const unordered_map<string, TokenType> keywords {
 
   auto it = keywords.find(id);
   if(it != keywords.end()){
-    return {it->second, id, line, col, lineStart};
+    return {it->second, line, col, lineStart};
   }
 
   u32 interned_id = interner->intern(id);
@@ -176,20 +181,25 @@ Token Lexer::identifier(){
   
   // string_view id(src.data() + start, offset - start);
 
-  return keyword(id, l, c);
+  return keyword(id, l, c, lineStart);
 }
 
 Token Lexer::symbols(){
-  if (isAtEnd()) return {EoF, "", line, col, lineStart};
   u32 l = line;
   u32 c = col;
   u32 lstrt = lineStart;
   char chr = next();
-  
+
+  Token t;
+  t.line = l;
+  t.col = c;
+  t.lineStart = lstrt;
+
   switch (chr) {
+    // MATCH_2_RETURN_SYMBOLS('+', '=', INC, PLUSEQ, PLUS, "++", "+=", "+");
      case '+': MATCH_2_RETURN_SYMBOLS('+', '=', INC, PLUSEQ, PLUS, "++", "+=", "+");
      case '-': MATCH_2_RETURN_SYMBOLS('-', '=', DEC, MINUSEQ, MINUS, "--", "-=", "-");
-     case '*': MATCH_2_RETURN_SYMBOLS('*', '=', POW, MULEQ, MUL, "**", "*=", "*");
+     case '*': MATCH_1_RETURN_SYMBOLS('=', MULEQ, MUL, "*=", "*");
      case '/': MATCH_1_RETURN_SYMBOLS('=', DIVEQ, DIV, "/=", "/");
      case ',': RETURN_SYMBOLS(COMMA, ",");
      case '.': MATCH_DOTDOTDOT_SYMBOL('.', DotDotDot, DOT, "...", ".");
@@ -210,13 +220,14 @@ Token Lexer::symbols(){
      case ':': RETURN_SYMBOLS(COLON, ":");
      case '?': RETURN_SYMBOLS(QUES, "?");
   }
-  return {ILLEGAL, "", l, c, lstrt};
+  t.type = ILLEGAL;
+  return t;
 }
 
 vector<Token> Lexer::tokenize(){
-  if(isAtEnd()) return {};
   while(!isAtEnd()){
     skipWhiteSpace();
+    if(isAtEnd()) break;
 
     if(isdigit(peek())){
       tokens.push_back(number());
@@ -226,11 +237,12 @@ vector<Token> Lexer::tokenize(){
       tokens.push_back(identifier());
     } else {
       Token t = symbols();
-      if(t.type == ILLEGAL && t.lexeme.empty()) continue;
+      if(t.type == ILLEGAL && !t.as.interned_str) continue;
       tokens.push_back(t);
     }
   }
 
+  tokens.push_back({EoF, line, col, lineStart});
   return tokens;
 }
 
